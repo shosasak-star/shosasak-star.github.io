@@ -1,0 +1,188 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>広告審査サンプルサイズ計算ツール</title>
+    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+    <style>
+        body { font-family: "Helvetica Neue", Arial, sans-serif; background-color: #f4f7f6; color: #333; padding: 20px; }
+        .container { max-width: 900px; margin: 0 auto; background: #fff; padding: 30px; border-radius: 8px; box-shadow: 0 2px 10px rgba(0,0,0,0.1); }
+        h1 { font-size: 24px; margin-bottom: 20px; color: #2c3e50; border-bottom: 2px solid #eee; padding-bottom: 10px; }
+        .controls { display: flex; gap: 20px; margin-bottom: 30px; flex-wrap: wrap; }
+        .control-group { flex: 1; min-width: 200px; }
+        label { display: block; font-weight: bold; margin-bottom: 5px; }
+        input { width: 100%; padding: 10px; font-size: 16px; border: 1px solid #ddd; border-radius: 4px; box-sizing: border-box; }
+        .summary-table { width: 100%; border-collapse: collapse; margin-bottom: 30px; }
+        .summary-table th, .summary-table td { border: 1px solid #ddd; padding: 12px; text-align: center; }
+        .summary-table th { background-color: #f8f9fa; }
+        .highlight { background-color: #e8f4ff; font-weight: bold; color: #0056b3; }
+        canvas { width: 100% !important; height: 400px !important; }
+        .note { font-size: 12px; color: #666; margin-top: 10px; }
+    </style>
+</head>
+<body>
+
+<div class="container">
+    <h1>動画広告審査 サンプルサイズ計算機</h1>
+    
+    <div class="controls">
+        <div class="control-group">
+            <label for="population">母数（件数）</label>
+            <input type="number" id="population" value="10000" oninput="updateCalc()">
+        </div>
+        <div class="control-group">
+            <label for="ngRate">予想NG率 (%)</label>
+            <input type="number" id="ngRate" value="10" step="0.1" oninput="updateCalc()">
+        </div>
+    </div>
+
+    <h3>▼ 推奨サンプリング数（信頼度 95% の場合）</h3>
+    <table class="summary-table">
+        <thead>
+            <tr>
+                <th>精度基準</th>
+                <th>許容誤差</th>
+                <th>必要な審査件数</th>
+                <th>判定</th>
+            </tr>
+        </thead>
+        <tbody>
+            <tr>
+                <td>高精度（松）</td>
+                <td>±2.0%</td>
+                <td id="res-strict" class="highlight">-</td>
+                <td>厳密な報告向け</td>
+            </tr>
+            <tr>
+                <td>標準（竹）</td>
+                <td>±3.0%</td>
+                <td id="res-standard" class="highlight">-</td>
+                <td>実務バランス推奨</td>
+            </tr>
+            <tr>
+                <td>簡易（梅）</td>
+                <td>±5.0%</td>
+                <td id="res-easy" class="highlight">-</td>
+                <td>概況把握のみ</td>
+            </tr>
+        </tbody>
+    </table>
+
+    <h3>▼ 許容誤差と必要件数の推移</h3>
+    <div>
+        <canvas id="sampleChart"></canvas>
+    </div>
+    <p class="note">※有限母集団修正を適用した計算式に基づきます。</p>
+</div>
+
+<script>
+    let myChart = null;
+
+    function calculateN(N, p, E, Z) {
+        // N:母数, p:比率(0-1), E:誤差(0-1), Z:Zスコア
+        const numerator = N * (Z**2) * p * (1 - p);
+        const denominator = (E**2) * (N - 1) + (Z**2) * p * (1 - p);
+        return Math.ceil(numerator / denominator);
+    }
+
+    function updateCalc() {
+        const N = parseFloat(document.getElementById('population').value);
+        const pPercent = parseFloat(document.getElementById('ngRate').value);
+        const p = pPercent / 100;
+
+        if (!N || !pPercent) return;
+
+        // Z-scores
+        const z90 = 1.645;
+        const z95 = 1.96; // Standard
+        const z99 = 2.576;
+
+        // Update Table (Based on 95%)
+        document.getElementById('res-strict').innerText = calculateN(N, p, 0.02, z95) + " 件";
+        document.getElementById('res-standard').innerText = calculateN(N, p, 0.03, z95) + " 件";
+        document.getElementById('res-easy').innerText = calculateN(N, p, 0.05, z95) + " 件";
+
+        // Generate Graph Data
+        const labels = [];
+        const data90 = [];
+        const data95 = [];
+        const data99 = [];
+
+        for (let e = 1.0; e <= 10.0; e += 0.5) {
+            labels.push("±" + e.toFixed(1) + "%");
+            const E = e / 100;
+            data90.push(calculateN(N, p, E, z90));
+            data95.push(calculateN(N, p, E, z95));
+            data99.push(calculateN(N, p, E, z99));
+        }
+
+        updateChart(labels, data90, data95, data99);
+    }
+
+    function updateChart(labels, data90, data95, data99) {
+        const ctx = document.getElementById('sampleChart').getContext('2d');
+        
+        if (myChart) {
+            myChart.destroy();
+        }
+
+        myChart = new Chart(ctx, {
+            type: 'line',
+            data: {
+                labels: labels,
+                datasets: [
+                    {
+                        label: '信頼度 99% (厳密)',
+                        data: data99,
+                        borderColor: 'rgba(255, 99, 132, 1)',
+                        backgroundColor: 'rgba(255, 99, 132, 0.1)',
+                        borderDash: [5, 5],
+                        borderWidth: 2
+                    },
+                    {
+                        label: '信頼度 95% (標準)',
+                        data: data95,
+                        borderColor: 'rgba(54, 162, 235, 1)',
+                        backgroundColor: 'rgba(54, 162, 235, 0.1)',
+                        borderWidth: 3,
+                        pointRadius: 4
+                    },
+                    {
+                        label: '信頼度 90% (簡易)',
+                        data: data90,
+                        borderColor: 'rgba(75, 192, 192, 1)',
+                        backgroundColor: 'rgba(75, 192, 192, 0.1)',
+                        borderDash: [2, 2],
+                        borderWidth: 2
+                    }
+                ]
+            },
+            options: {
+                responsive: true,
+                maintainAspectRatio: false,
+                scales: {
+                    y: {
+                        beginAtZero: true,
+                        title: { display: true, text: '必要な審査件数' }
+                    },
+                    x: {
+                        title: { display: true, text: '許容誤差 (%)' }
+                    }
+                },
+                plugins: {
+                    tooltip: {
+                        mode: 'index',
+                        intersect: false,
+                    }
+                }
+            }
+        });
+    }
+
+    // Initialize
+    window.onload = updateCalc;
+</script>
+
+</body>
+</html>
